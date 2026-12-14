@@ -1,3 +1,360 @@
+
+package com.cs.stp.utilities;
+
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import javax.xml.parsers.DocumentBuilderFactory;
+
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+
+import com.cs.eximap.stp.util.STPJS;
+// Import ServerDataInfo from its actual framework package.
+
+public class CustomSTPJS {
+
+    private static final String GAPI_INTERFACE = "GeneralInqGapi";
+    private static final String CONFIG_FILE =
+            "/config/gtfcEligibility.xml";
+
+    // Confirm this flag against your executeQuery implementation.
+    private static final String SECURE_QUERY = "N";
+
+    private final STPJS stpJS;
+    private final Document configDoc;
+
+    public CustomSTPJS(STPJS stpJS) throws Exception {
+        this.stpJS = stpJS;
+        this.configDoc = loadConfiguration();
+    }
+
+    // Main eligibility method
+    public boolean isTrxEligibleForGtfc() throws Exception {
+
+        // 1. Get GAPI message name from transaction DOM
+        Document trxDoc = stpJS.getTrxDoc();
+
+        if (trxDoc == null) {
+            throw new Exception("Transaction document is not initialized");
+        }
+
+        String messageName = getGapiMessageName(trxDoc);
+
+        // 2. Resolve GAPI-specific field mappings
+        Element messageConfig = getMessageConfig(messageName);
+
+        String customerSource =
+                getChildValue(messageConfig, "customerID");
+
+        String branchSource =
+                getChildValue(messageConfig, "branchCode");
+
+        if (customerSource == null || branchSource == null) {
+            throw new Exception(
+                "Customer or branch mapping missing for " + messageName
+            );
+        }
+
+        // 3. Read actual transaction values
+        String customerId = getTransactionValue(customerSource);
+        String branchCode = getTransactionValue(branchSource);
+
+        if (isBlank(customerId) || isBlank(branchCode)) {
+            throw new Exception("Applicant ID or branch code is empty");
+        }
+
+        // 4. Read database configuration
+        Element database = getFirstElement(configDoc, "database");
+
+        String tableName = getChildValue(database, "table");
+        String keyColumn = getChildValue(database, "keyColumn");
+
+        // 5. Prepare database query fields
+        ServerDataInfo fieldList =
+                stpJS.addFieldList(null, "IRAC_STATUS");
+
+        fieldList = stpJS.addFieldList(
+                fieldList, "GTFC_DIRECT");
+
+        fieldList = stpJS.addFieldList(
+                fieldList, "IE_CODE");
+
+        ServerDataInfo sqlCondition =
+                stpJS.addSQLCondition(
+                        null, keyColumn, customerId);
+
+        // 6. Execute database query
+        Map<String, String> result = stpJS.executeQuery(
+                tableName,
+                fieldList,
+                sqlCondition,
+                SECURE_QUERY
+        );
+
+        if (result == null || result.isEmpty()) {
+            return false;
+        }
+
+        // 7. Read database values
+        String iracStatus =
+                stpJS.getDBFieldValue(result, "IRAC_STATUS");
+
+        String gtfcDirect =
+                stpJS.getDBFieldValue(result, "GTFC_DIRECT");
+
+        String ieCode =
+                stpJS.getDBFieldValue(result, "IE_CODE");
+
+        // 8. Check existing GTFC_DIRECT condition
+        if (!isEligible("GTFC_DIRECT", gtfcDirect)) {
+            return false;
+        }
+
+        // 9. Check IRAC_STATUS and IE_CODE
+        if (!isEligible("IRAC_STATUS", iracStatus)
+                || !isEligible("IE_CODE", ieCode)) {
+            return false;
+        }
+
+        // 10. Build KYC request
+        String requestJson =
+                "{\"ActionType\":\"KYC_API\","
+                + "\"BRANCH_CODE\":\"" + jsonEscape(branchCode) + "\","
+                + "\"CUSTOMER_NUMBER\":\"" + jsonEscape(customerId) + "\","
+                + "\"UserId\":\"SYS_STP_USER\"}";
+
+        stpJS.updateFieldValue(
+                "JSP_TO_GAPI_JSON", requestJson);
+
+        // 11. Invoke the constant GAPI interface
+        stpJS.inqGAPI(GAPI_INTERFACE);
+
+        // 12. Read API response
+        String response =
+                stpJS.getValueFromGAPI("GAPI_TO_JSP_JSON");
+
+        if (isBlank(response)) {
+            throw new Exception("Empty KYC API response");
+        }
+
+        // 13. Extract KYC_COMPLIANT_FLAG
+        String kycFlag = extractKycFlag(response);
+
+        // 14. Final eligibility
+        return isEligible("KYC_COMPLIANT_FLAG", kycFlag);
+    }
+
+    // Load XML configuration
+    private Document loadConfiguration() throws Exception {
+
+        InputStream input =
+                CustomSTPJS.class.getResourceAsStream(CONFIG_FILE);
+
+        if (input == null) {
+            throw new Exception(
+                "Configuration not found: " + CONFIG_FILE
+            );
+        }
+
+        try {
+            DocumentBuilderFactory factory =
+                    DocumentBuilderFactory.newInstance();
+
+            factory.setFeature(
+                "http://apache.org/xml/features/disallow-doctype-decl",
+                true
+            );
+
+            factory.setFeature(
+                "http://xml.org/sax/features/external-general-entities",
+                false
+            );
+
+            factory.setFeature(
+                "http://xml.org/sax/features/external-parameter-entities",
+                false
+            );
+
+            factory.setXIncludeAware(false);
+            factory.setExpandEntityReferences(false);
+
+            return factory.newDocumentBuilder().parse(input);
+
+        } finally {
+            input.close();
+        }
+    }
+
+    // Read GAPI_NAME attribute from the transaction DOM
+    private String getGapiMessageName(Document trxDoc)
+            throws Exception {
+
+        NodeList messages =
+                trxDoc.getElementsByTagName("message");
+
+        for (int i = 0; i < messages.getLength(); i++) {
+
+            Element message = (Element) messages.item(i);
+
+            String name = message.getAttribute("GAPI_NAME");
+
+            if (!isBlank(name)) {
+                return name.trim();
+            }
+        }
+
+        throw new Exception(
+            "GAPI_NAME attribute not found in transaction DOM"
+        );
+    }
+
+    // Find matching GAPI mapping in XML
+    private Element getMessageConfig(String messageName)
+            throws Exception {
+
+        Element fieldParams =
+                getFirstElement(configDoc, "fieldParams");
+
+        if (fieldParams == null) {
+            throw new Exception("fieldParams missing in XML");
+        }
+
+        NodeList children = fieldParams.getChildNodes();
+
+        for (int i = 0; i < children.getLength(); i++) {
+
+            Node node = children.item(i);
+
+            if (node.getNodeType() == Node.ELEMENT_NODE
+                    && messageName.equals(node.getNodeName())) {
+                return (Element) node;
+            }
+        }
+
+        throw new Exception(
+            "No field mapping configured for GAPI message: "
+            + messageName
+        );
+    }
+
+    // Read a direct child element
+    private String getChildValue(Element parent, String name) {
+
+        NodeList children = parent.getChildNodes();
+
+        for (int i = 0; i < children.getLength(); i++) {
+
+            Node node = children.item(i);
+
+            if (node.getNodeType() == Node.ELEMENT_NODE
+                    && name.equals(node.getNodeName())) {
+                return node.getTextContent().trim();
+            }
+        }
+
+        return null;
+    }
+
+    private Element getFirstElement(Document doc, String name) {
+
+        NodeList nodes = doc.getElementsByTagName(name);
+
+        return nodes.getLength() == 0
+                ? null
+                : (Element) nodes.item(0);
+    }
+
+    // Get actual transaction field value
+    private String getTransactionValue(String fieldName) {
+
+        Object value = stpJS.getFieldValue(fieldName);
+
+        return value == null ? null : String.valueOf(value).trim();
+    }
+
+    // Validate a value against XML eligibleValues
+    private boolean isEligible(String fieldName, String actualValue) {
+
+        if (actualValue == null) {
+            return false;
+        }
+
+        NodeList fields =
+                configDoc.getElementsByTagName("field");
+
+        for (int i = 0; i < fields.getLength(); i++) {
+
+            Element field = (Element) fields.item(i);
+
+            if (!fieldName.equals(field.getAttribute("name"))) {
+                continue;
+            }
+
+            NodeList values =
+                    field.getElementsByTagName("value");
+
+            for (int j = 0; j < values.getLength(); j++) {
+
+                String eligibleValue =
+                        values.item(j).getTextContent().trim();
+
+                if (eligibleValue.equalsIgnoreCase(
+                        actualValue.trim())) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    // Extract KYC_COMPLIANT_FLAG from JSON response
+    private String extractKycFlag(String response)
+            throws Exception {
+
+        Pattern pattern = Pattern.compile(
+            "\"KYC_COMPLIANT_FLAG\"\\s*:\\s*\"([^\"]*)\""
+        );
+
+        Matcher matcher = pattern.matcher(response);
+
+        if (!matcher.find()) {
+            throw new Exception(
+                "KYC_COMPLIANT_FLAG missing from API response"
+            );
+        }
+
+        return matcher.group(1).trim();
+    }
+
+    private String jsonEscape(String value) {
+
+        return value.replace("\\", "\\\\")
+                    .replace("\"", "\\\"")
+                    .replace("\r", "\\r")
+                    .replace("\n", "\\n")
+                    .replace("\t", "\\t");
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+}
+
+
+
+<?xml version="1.0" encoding="UTF-8"?>
+
 <gtfcEligibility>
 
     <database>
@@ -36,4 +393,41 @@
 
     </conditions>
 
+    <fieldParams>
+
+        <IMCU_eTrade_Reg_Adv_Pmt_CE2EE>
+            <customerID>DRWE_ID</customerID>
+            <branchCode>PROC_BR_CODE</branchCode>
+        </IMCU_eTrade_Reg_Adv_Pmt_CE2EE>
+
+    </fieldParams>
+
 </gtfcEligibility>
+
+
+
+
+var customStp =
+    new Packages.com.cs.stp.utilities.CustomSTPJS(stp);
+
+try {
+
+    var isEligible = customStp.isTrxEligibleForGtfc();
+
+    stp.updateFieldValue(
+        "GTFC_DIRECT",
+        isEligible ? "Y" : "N"
+    );
+
+    stp.writeLog(
+        "GTFC eligibility result: " + isEligible
+    );
+
+} catch (e) {
+
+    stp.writeLog(
+        "GTFC eligibility error: " + e
+    );
+
+    throw e;
+}
