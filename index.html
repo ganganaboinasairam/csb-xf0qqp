@@ -1,5 +1,3 @@
-<?xml version="1.0" encoding="UTF-8"?>
-
 <gtfcEligibility>
 
     <database>
@@ -7,31 +5,33 @@
         <keyColumn>C_MAIN_REF</keyColumn>
     </database>
 
-    <requestFields>
-        <field name="APPLICANT_ID" source="DRWE_ID"/>
-        <field name="BRANCH_CODE" source="ORGI_BR_CODE"/>
-        <field name="USER_ID" value="SYS_STP_USER"/>
-    </requestFields>
-
     <conditions>
 
-        <field name="IRAC_STATUS" operator="IN">
-            <value>1</value>
-            <value>2</value>
-            <value>3</value>
+        <field name="IRAC_STATUS">
+            <eligibleValues>
+                <value>1</value>
+                <value>2</value>
+                <value>3</value>
+            </eligibleValues>
         </field>
 
-        <field name="IE_CODE" operator="IN">
-            <value>ACTIVE</value>
-            <value>VALID</value>
+        <field name="IE_CODE">
+            <eligibleValues>
+                <value>ACTIVE</value>
+                <value>VALID</value>
+            </eligibleValues>
         </field>
 
-        <field name="GTFC_DIRECT" operator="IN">
-            <value>Y</value>
+        <field name="GTFC_DIRECT">
+            <eligibleValues>
+                <value>Y</value>
+            </eligibleValues>
         </field>
 
-        <field name="KYC_COMPLIANT_FLAG" operator="IN">
-            <value>Y</value>
+        <field name="KYC_COMPLIANT_FLAG">
+            <eligibleValues>
+                <value>Y</value>
+            </eligibleValues>
         </field>
 
     </conditions>
