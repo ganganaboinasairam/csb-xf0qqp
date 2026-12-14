@@ -1,282 +1,39 @@
-package com.cs.core.parser;
+<?xml version="1.0" encoding="UTF-8"?>
 
-import com.cs.base.js.ScriptManager;
-import com.cs.base.session.EETSession;
-import com.cs.base.session.IEESession;
-import com.cs.base.xml.XMLManager;
-import com.cs.core.utility.SystemParameterLoader;
-import com.cs.ee.core.cache.EECache;
-import com.cs.ee.core.cache.EECacheManager;
-import com.cs.eximap.log.APLogExec;
-import java.util.HashMap;
-import java.util.Map;
-import org.mozilla.js.Script;
-import org.w3c.dom.Document;
-import org.w3c.dom.Element;
-import org.w3c.dom.Node;
+<gtfcEligibility>
 
-public class JSManager
-{
-  private static boolean isRhino = isRhino();
-  private ScriptManager scriptMgr;
-  public static final String WEB_CLIENT = "WEB";
-  public static final String AP_CLIENT = "AP";
-  private Document paraDom;
-  private String sBk;
-  private String sCn;
-  private static Map<String, Class<?>> className2ClassMap = new HashMap();
+    <database>
+        <table>EXIMTRX.STAT_MASTER</table>
+        <keyColumn>C_MAIN_REF</keyColumn>
+    </database>
 
-  private static boolean isRhino()
-  {
-    String sRunJSType = SystemParameterLoader.getSecSysPara("PRECOMPILE_SERVER_JS");
+    <requestFields>
+        <field name="APPLICANT_ID" source="DRWE_ID"/>
+        <field name="BRANCH_CODE" source="ORGI_BR_CODE"/>
+        <field name="USER_ID" value="SYS_STP_USER"/>
+    </requestFields>
 
-    return "TRUE".equalsIgnoreCase(sRunJSType);
-  }
+    <conditions>
 
-  public JSManager(Document paraDom, String beanName, Object objJSClass)
-  {
-    initialParam(paraDom);
-    this.scriptMgr = new ScriptManager(beanName, objJSClass);
-  }
+        <field name="IRAC_STATUS" operator="IN">
+            <value>1</value>
+            <value>2</value>
+            <value>3</value>
+        </field>
 
-  public void parserSTPJS(String sRuleName, String sFormType, String sLayer)
-    throws Exception
-  {
-    String prex;
-    String prex;
-    if (sLayer.equals("ABU")) {
-      prex = "abu_";
-    }
-    else
-    {
-      String prex;
-      if (sLayer.equals("AFU"))
-        prex = "afu_";
-      else
-        prex = "func_";
-    }
-    sRuleName = prex + sRuleName;
-    String sPackage = "STP." + sFormType + "." + sLayer;
-    if (isRhino)
-      execScript(sPackage, sRuleName);
-    else
-      executeSTPJS(sRuleName, sLayer, sFormType);
-  }
+        <field name="IE_CODE" operator="IN">
+            <value>ACTIVE</value>
+            <value>VALID</value>
+        </field>
 
-  public Document parserAPJS(String sPackage, String sRuleName)
-    throws Exception
-  {
-    if (isRhino)
-      execScript(sPackage, sRuleName);
-    else {
-      executeAPJS(sPackage, sRuleName);
-    }
-    return null;
-  }
+        <field name="GTFC_DIRECT" operator="IN">
+            <value>Y</value>
+        </field>
 
-  private Script getScript(String sPackage, String sScriptName)
-    throws InstantiationException, IllegalAccessException
-  {
-    if (this.paraDom == null)
-      return null;
-    Script script = null;
-    try
-    {
-      script = (Script)getClassBy("com.cs.js." + this.sBk + "." + this.sCn + "." + "AP" + "." + sPackage + "." + sScriptName)
-        .newInstance();
-    }
-    catch (ClassNotFoundException ce)
-    {
-      APLogExec.writeEEError(ce);
+        <field name="KYC_COMPLIANT_FLAG" operator="IN">
+            <value>Y</value>
+        </field>
 
-      return null;
-    }
+    </conditions>
 
-    return script;
-  }
-
-  private void execScript(String sPackage, String sJsName)
-    throws InstantiationException, IllegalAccessException
-  {
-    Script script = getScript(sPackage, sJsName);
-    if (script == null)
-      return;
-    this.scriptMgr.exec(script);
-  }
-
-  private void execJS(String sJsContent)
-    throws Exception
-  {
-    if ((sJsContent == null) || (sJsContent.trim().length() < 1))
-      return;
-    try
-    {
-      this.scriptMgr.exec(sJsContent);
-    } catch (Exception e) {
-      unLockSSLockedDefChgs();
-      throw e;
-    }
-  }
-
-  private void unLockSSLockedDefChgs() {
-    ServerJSImpl s = new ServerJSImpl();
-    Object inst = s.getChgObj(this.paraDom);
-
-    Object[] args = new Object[1];
-    args[0] = EETSession.getAPSession().getAttribute("SS_DEF_CHG_LIST");
-    try {
-      s.invokeChargeServerSideJS(inst, args, "unLockSSLockedDefChgs");
-    } catch (Exception e) {
-      APLogExec.writeEEError(e);
-    }
-  }
-
-  public void parserTSUJS(String sJsContent) throws Exception {
-    execJS(sJsContent);
-  }
-
-  private void executeSTPJS(String sJsName, String sLayerType, String sFormType)
-    throws Exception
-  {
-    EECache cache = EECacheManager.getCache("CACHE_AP_JS");
-
-    String sJsContent = cache.getAPSTPJSCache(this.sBk, this.sCn, sFormType, sLayerType, sJsName);
-
-    execJS(sJsContent);
-  }
-
-  private void executeAPJS(String sPackage, String sJsName)
-    throws Exception
-  {
-    EECache cache = EECacheManager.getCache("CACHE_AP_JS");
-
-    String sJsContent = cache.getAPJSCache(this.sBk, this.sCn, sPackage, sJsName);
-
-    if ((sJsContent != null) && (sJsContent.trim().length() > 0))
-      execJS(sJsContent);
-  }
-
-  public void execReportValueJS(String sJsContent) throws Exception {
-    if ((sJsContent != null) && (sJsContent.trim().length() > 0))
-      execJS(sJsContent);
-  }
-
-  public void setBk(String bk)
-  {
-    this.sBk = bk;
-  }
-
-  public void setCn(String cn)
-  {
-    this.sCn = cn;
-  }
-
-  public void setUn(String un)
-  {
-  }
-
-  private void initialParam(Document paraDom)
-  {
-    this.paraDom = paraDom;
-    Element eRoot = paraDom.getDocumentElement();
-
-    Node ePubInfo = XMLManager.findChildNode("pubInfo", eRoot);
-    if (ePubInfo != null) {
-      Node nBk = XMLManager.findNode(ePubInfo, "C_BK_GROUP_ID");
-      this.sBk = XMLManager.getNodeValue(nBk, true);
-      Node nCn = XMLManager.findNode(ePubInfo, "C_CNTY_CODE");
-      this.sCn = XMLManager.getNodeValue(nCn, true);
-    }
-  }
-
-  private synchronized Class<?> getClassBy(String name)
-    throws ClassNotFoundException
-  {
-    Class classInstance = (Class)className2ClassMap.get(name);
-    if (classInstance == null) {
-      classInstance = Class.forName(name);
-      className2ClassMap.put(name, classInstance);
-    }
-
-    return classInstance;
-  }
-}
-
-
-package com.cs.base.js;
-
-import java.io.File;
-import java.io.FileReader;
-import java.io.IOException;
-import org.mozilla.js.Context;
-import org.mozilla.js.ContextAction;
-import org.mozilla.js.ContextFactory;
-import org.mozilla.js.ImporterTopLevel;
-import org.mozilla.js.Script;
-import org.mozilla.js.Scriptable;
-
-public class ScriptManager
-{
-  private Scriptable global = null;
-  private String beanName;
-
-  public ScriptManager(String beanName, Object beanObject)
-  {
-    this.beanName = beanName;
-    ContextFactory.getGlobal().call(new ContextAction(beanObject, beanName) {
-      public Object run(Context cx) {
-        ScriptManager.access$002(ScriptManager.this, new ImporterTopLevel(cx));
-        Scriptable wrapped = Context.toObject(this.val$beanObject, ScriptManager.this.global);
-        ScriptManager.this.global.put(this.val$beanName, ScriptManager.this.global, wrapped);
-        return null;
-      }
-    });
-  }
-
-  public Object exec(Script script)
-  {
-    Object o = null;
-    ContextFactory.getGlobal().call(new ContextAction(script) {
-      public Object run(Context cx) {
-        return this.val$script.exec(cx, ScriptManager.this.global);
-      }
-    });
-    return o;
-  }
-
-  public Scriptable getScope()
-  {
-    return this.global;
-  }
-
-  public Object exec(String scriptStr)
-  {
-    Object o = null;
-    ContextFactory.getGlobal().call(new ContextAction(scriptStr) {
-      public Object run(Context cx) {
-        return cx.evaluateString(ScriptManager.this.global, this.val$scriptStr, null, 0, null);
-      }
-    });
-    return o;
-  }
-
-  public void exec(File scriptFile)
-    throws IOException
-  {
-    FileReader in = new FileReader(scriptFile);
-    StringBuilder strBuf = new StringBuilder("");
-    char[] buf = new char[2048];
-    int length = -1;
-    while ((length = in.read(buf)) != -1) {
-      strBuf.append(buf, 0, length);
-    }
-    String scriptStr = strBuf.toString();
-    in.close();
-    exec(scriptStr);
-  }
-
-  public void destroyBean()
-  {
-    this.global.delete(this.beanName);
-  }
-}
+</gtfcEligibility>
