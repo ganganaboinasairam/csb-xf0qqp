@@ -1,44 +1,25 @@
 public void setNodeValue(String strNodeName, String strValue) {
 
-    System.out.println("========== setNodeValue START ==========");
-    System.out.println("Node Name  : " + strNodeName);
-    System.out.println("New Value  : " + strValue);
-
     Document doc = stpJS.getTrxTempDoc();
 
-    System.out.println("Document   : " + doc);
-
     if (doc == null) {
-        System.out.println("ERROR: trxTempDoc is NULL");
-        return;
+        throw new IllegalStateException("Transaction document is null");
     }
 
     Element root = doc.getDocumentElement();
 
-    System.out.println("Root       : " +
-        (root == null ? "NULL" : root.getNodeName()));
+    Node parent = XMLManager.findNode(root, "out-msg-content");
 
-    if (root == null) {
-        System.out.println("ERROR: Document has no root element");
-        return;
+    if (parent == null) {
+        throw new IllegalStateException("out-msg-content node not found");
     }
 
-    System.out.println("Before update:");
-
-    Node node = XMLManager.findNode(root, strNodeName);
+    Node node = XMLManager.findNode(parent, strNodeName);
 
     if (node == null) {
-        System.out.println("ERROR: Node not found: " + strNodeName);
-        return;
+        node = doc.createElement(strNodeName);
+        parent.appendChild(node);
     }
 
-    System.out.println("Found Node : " + node.getNodeName());
-    System.out.println("Node Type  : " + node.getNodeType());
-    System.out.println("Old Value  : " + node.getTextContent());
-
     node.setTextContent(strValue);
-
-    System.out.println("Updated Value: " + node.getTextContent());
-
-    System.out.println("========== setNodeValue END ==========");
 }
